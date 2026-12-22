@@ -1,0 +1,8 @@
+state a = ["hours": 9, "minutes": 5, "seconds": nil]
+state b = ["hours": 1, "minutes": 2, "seconds": 3]
+VStack(spacing: 12) {
+    TimePicker(time: a).frame(width: 120, height: 30).onChange { a = newValue }
+    TimePicker(time: b).frame(width: 120, height: 30).onChange { b = newValue }
+    TimePicker(time: a).frame(width: 120, height: 30).disabled(true)
+    Text("\(a.hours):\(a.minutes)")
+}.padding(20).fillWidth().background(.card)

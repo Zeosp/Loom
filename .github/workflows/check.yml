@@ -1,0 +1,84 @@
+name: time-check
+on:
+  push:
+    branches: [time-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ffmpeg
+      - if: runner.os == 'macOS'
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - name: Package
+        working-directory: Devkit/desktop
+        run: ./package.sh
+      - name: Shots
+        if: '!cancelled()'
+        run: |
+          mkdir -p shots
+          app=Devkit/desktop/dist/LoomDesktop/LoomDesktop
+          for theme in Day Night; do $app gallery/time.loom --size 420x420 --theme $theme --shot shots/time.$theme.png; done
+          $app gallery/time.loom --size 420x420 --click 229,154 --type 47 --shot shots/time.typed.png
+          $app gallery/time.loom --size 420x420 --click 210,196 --shot shots/time.focus.png
+          ls -l shots | wc -l
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots
+      - name: Tests
+        if: '!cancelled()'
+        working-directory: Devkit/desktop
+        run: |
+          set -o pipefail
+          export PATH="$PWD/../gpui/target/release:$PATH"
+          swift test --filter LoomDesktopTests 2>&1 | grep -E 'error|failed|Executed'
+      - name: Mac tests
+        if: "!cancelled() && runner.os == 'macOS'"
+        run: |
+          set -o pipefail
+          swift test --filter 'TimePicker|HostType|SnapshotReplay' 2>&1 | grep -E 'error|failed|Executed'
+  ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          ls /Applications | grep Xcode
+          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+      - name: UI tests
+        run: |
+          set -o pipefail
+          swift test --filter 'Time' 2>&1 | tail -200
