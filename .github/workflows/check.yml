@@ -1,0 +1,61 @@
+name: key-check
+on:
+  push:
+    branches: [key-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ffmpeg
+      - if: runner.os == 'macOS'
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - name: Package
+        working-directory: Devkit/desktop
+        run: ./package.sh
+      - name: Shots
+        if: '!cancelled()'
+        run: |
+          mkdir -p shots
+          app=Devkit/desktop/dist/LoomDesktop/LoomDesktop
+          $app gallery/key.loom --size 420x420 --shot shots/key.before.png
+          $app gallery/key.loom --size 420x420 --click 210,210 --type 7 --shot shots/key.typed.png
+          ls -l shots | wc -l
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots
+      - name: Tests
+        if: '!cancelled()'
+        working-directory: Devkit/desktop
+        run: |
+          set -o pipefail
+          export PATH="$PWD/../gpui/target/release:$PATH"
+          swift test --filter LoomDesktopTests 2>&1 | grep -E 'error|failed|Executed'

@@ -1,0 +1,4 @@
+state amount = "12"
+VStack(spacing: 8) {
+    ZStack { Text(amount == "" ? "0" : amount); KeyEntry(text: amount, selection: [0, 1]).fillWidth().fillHeight().onChange { if newValue["kind"] == "insert" { amount = amount + newValue["text"] } } }.frame(width: 200, height: 40)
+}.padding(20).fillWidth().background(.card)
