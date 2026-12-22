@@ -1,0 +1,43 @@
+name: Desktop profile
+on:
+  push:
+    branches: [desktop-profile]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: none
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      RUSTFLAGS: -C force-frame-pointers=yes
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers xvfb linux-tools-common linux-tools-generic linux-tools-$(uname -r)
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - working-directory: Devkit/desktop
+        run: ./package.sh
+      - name: Measure
+        run: |
+          set +e +o pipefail
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          app=$PWD/Devkit/desktop/dist/LoomDesktop/LoomDesktop
+          mkdir -p out
+          for scene in search-typing chat-fling-live chat-stream-burst chat-history-prepend window-resize media-grid-fling everything-window chat-glass-chrome chatlist-live; do
+            for run in 1 2 3; do xvfb-run -a -s '-screen 0 1600x1200x24' $app --bench $scene --json out/$scene.$run.json 2>>out/errors.txt; done
+            xvfb-run -a -s '-screen 0 1600x1200x24' perf record -q -e cpu-clock -F 997 -g -o $scene.data -- $app --bench $scene --json out/$scene.perf.json 2>>out/errors.txt
+            perf report -i $scene.data --no-children -g none --percent-limit 0.4 --sort comm,dso,symbol --stdio 2>/dev/null | swift demangle --simplified > out/$scene.self.txt
+            perf report -i $scene.data --children -g none --percent-limit 1 --sort comm,symbol --stdio 2>/dev/null | swift demangle --simplified > out/$scene.total.txt
+          done
+          tail -5 out/errors.txt; ls out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile
+          path: out
