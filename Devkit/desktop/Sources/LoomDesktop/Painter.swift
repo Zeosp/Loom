@@ -260,7 +260,8 @@ final class Painter {
         case .textField, .searchField, .tokenField: input(e, c, bounds)
         case .codeField: code(e, c)
         case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? radii : nil)
-        case .chart, .chartPreview, .chartLegend, .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .voiceBlob: voiceBlob(e, c, bounds)
+        case .chart, .chartPreview, .chartLegend, .timePicker, .keyEntry, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
@@ -511,6 +512,13 @@ final class Painter {
             let height = max(2, CGFloat(peaks[i * peaks.count / count]) * rect.height)
             c.fill(CGRect(x: rect.minX + CGFloat(i) * 4, y: rect.maxY - height, width: 2, height: height), Radii(1), Double(i) < played ? on : off)
         }
+    }
+
+    private func voiceBlob(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
+        let s = e.style, state = VoiceBlobState.of(e)
+        state.sync(VoiceBlobInput(blobs: s.blobs, level: s.value, maxLevel: s.maxValue, animated: s.animated, size: bounds.size), now: time)
+        state.paint(c, bounds, palette.ink(s.foreground ?? s.tint, "accent"), now: time)
+        if state.moves(time) { again(1.0 / 60) }
     }
 
     private func stories(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
