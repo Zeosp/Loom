@@ -1,52 +1,6 @@
 import AppKit
 import LoomCore
 
-public struct LoomTimeValue: Equatable {
-    public var hours: Int
-    public var minutes: Int
-    public var seconds: Int?
-
-    public init(hours: Int, minutes: Int, seconds: Int? = nil) {
-        self.hours = hours
-        self.minutes = minutes
-        self.seconds = seconds
-    }
-
-    init(_ value: Value) {
-        guard case let .record(r) = value else {
-            self.init(hours: 0, minutes: 0)
-            return
-        }
-        let seconds = r["seconds"] ?? .null
-        self.init(hours: r["hours"]?.asInt ?? 0, minutes: r["minutes"]?.asInt ?? 0, seconds: seconds == .null ? nil : seconds.asInt)
-    }
-
-    var value: Value {
-        .record(["hours": .int(hours), "minutes": .int(minutes), "seconds": seconds.map { .int($0) } ?? .null])
-    }
-
-    var fields: [Int] { [hours, minutes] + (seconds.map { [$0] } ?? []) }
-
-    func field(at index: Int) -> Int? {
-        switch index {
-        case 0: return hours
-        case 1: return minutes
-        case 2: return seconds
-        default: return nil
-        }
-    }
-
-    func setting(_ field: Int, _ v: Int) -> LoomTimeValue {
-        var t = self
-        switch field {
-        case 0: t.hours = v
-        case 1: t.minutes = v
-        default: t.seconds = v
-        }
-        return t
-    }
-}
-
 extension LoomView {
     public var focusesKeyField: Bool {
         guard let responder = window?.firstResponder as? LoomKeyFieldResponder else { return false }
@@ -266,8 +220,8 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
         while fieldLayers.count > count { fieldLayers.removeLast().removeFromSuperlayer() }
         while fieldLayers.count < count {
             let l = LoomTimeTextLayer()
-            l.radius = 4
-            l.inset = CGSize(width: 6, height: 4)
+            l.radius = LoomTimeGeometry.fieldRadius
+            l.inset = LoomTimeGeometry.fieldInset
             l.centered = true
             addSublayer(l)
             fieldLayers.append(l)
@@ -292,7 +246,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
         CATransaction.setDisableActions(true)
         for (i, l) in fieldLayers.enumerated() {
             let v = time.fields[i]
-            l.configure(string: v < 10 ? "0\(v)" : "\(v)", color: focused == i ? palette.selected : palette.text, fill: focused == i ? palette.accent : nil, scale: scale)
+            l.configure(string: LoomTimeValue.digits(v), color: focused == i ? palette.selected : palette.text, fill: focused == i ? palette.accent : nil, scale: scale)
         }
         for s in separators {
             s.configure(string: ":", color: palette.separator, fill: nil, scale: scale)
@@ -320,18 +274,8 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
 
     private func layoutFields() {
         guard fieldLayers.count >= 2 else { return }
-        let size = bounds.size
-        let sep = separators[0].measure()
-        let hours = fieldLayers[0].measure(), minutes = fieldLayers[1].measure()
-        let minutesX = fieldLayers.count < 3 ? size.width - minutes.width - 30 : ((size.width - minutes.width) / 2).rounded()
-        fieldLayers[1].frame = CGRect(x: minutesX, y: ((size.height - minutes.height) / 2).rounded(), width: minutes.width, height: minutes.height)
-        separators[0].frame = CGRect(x: minutesX - sep.width - 2, y: ((size.height - sep.height) / 2).rounded(), width: sep.width, height: sep.height)
-        fieldLayers[0].frame = CGRect(x: minutesX - hours.width - sep.width - 5, y: ((size.height - hours.height) / 2).rounded(), width: hours.width, height: hours.height)
-        separators[1].frame = CGRect(x: minutesX + minutes.width + 3, y: ((size.height - sep.height) / 2).rounded(), width: sep.width, height: sep.height)
-        if fieldLayers.count > 2 {
-            let seconds = fieldLayers[2].measure()
-            fieldLayers[2].frame = CGRect(x: minutesX + minutes.width + sep.width + 5, y: ((size.height - seconds.height) / 2).rounded(), width: seconds.width, height: seconds.height)
-        }
+        let frames = LoomTimeGeometry(bounds.size).frames(fields: fieldLayers.map { $0.measure() }, separator: separators[0].measure())
+        for (layer, frame) in zip(fieldLayers + separators, frames.fields + frames.separators) { layer.frame = frame }
     }
 
     func field(at point: CGPoint) -> Int? {
@@ -395,28 +339,14 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
     }
 
     func type(_ digit: Int) {
-        guard let f = focusedField, let current = time.field(at: f) else { return }
-        var value = digit
-        if !first, current > 0, current < 10 {
-            value = min(current * 10 + digit, f == 0 ? 23 : 59)
-            move(right: true)
-        } else {
-            first = false
-        }
-        apply(time.setting(f, value))
+        guard let f = focusedField, let typed = time.typing(digit, into: f, restarting: first) else { return }
+        if typed.joined { move(right: true) } else { first = false }
+        apply(typed.time)
     }
 
     func move(right: Bool) {
-        let count = fieldLayers.count
-        guard count > 0 else { return }
-        let current = focusedField ?? 0
-        let next: Int
-        if right {
-            next = current + 1 < count ? current + 1 : 0
-        } else {
-            next = current > 0 ? current - 1 : count - 1
-        }
-        focus(next)
+        guard !fieldLayers.isEmpty else { return }
+        focus(time.neighbor(of: focusedField, right: right))
     }
 
     func apply(_ value: LoomTimeValue) {
@@ -427,13 +357,13 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
     func adjust(_ index: Int, up: Bool) -> Bool {
         guard isEnabled, !isBusy, let v = time.field(at: index) else { return false }
         if index == focusedField { first = true }
-        let max = index == 0 ? 23 : 59
+        let max = LoomTimeValue.maximum(index)
         apply(time.setting(index, up ? (v >= max ? 0 : v + 1) : (v <= 0 ? max : v - 1)))
         return true
     }
 
     var accessibilityTimeValue: String {
-        time.fields.map { $0 < 10 ? "0\($0)" : "\($0)" }.joined(separator: ":")
+        time.text
     }
 
     func isFieldFocused(_ index: Int) -> Bool { isFocused && focusedField == index }

@@ -260,7 +260,8 @@ final class Painter {
         case .textField, .searchField, .tokenField: input(e, c, bounds)
         case .codeField: code(e, c)
         case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? radii : nil)
-        case .chart, .chartPreview, .chartLegend, .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .timePicker: timePicker(e, c, bounds)
+        case .chart, .chartPreview, .chartLegend, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }

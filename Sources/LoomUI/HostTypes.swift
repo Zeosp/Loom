@@ -4,6 +4,7 @@ import AppKit
 @_exported import protocol LoomCore.LoomHost
 @_exported import protocol LoomCore.LoomHostLayer
 @_exported import protocol LoomCore.LoomHostWindow
+@_exported import struct LoomCore.LoomTimeValue
 
 extension NSResponder: LoomFocusTarget {}
 extension NSView: LoomHost {
