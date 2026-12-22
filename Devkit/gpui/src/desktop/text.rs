@@ -1,5 +1,5 @@
 use gpui::{
-    Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, LineLayout, SharedString, TextRun,
+    Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, LineLayout, ShapedGlyph, ShapedRun, SharedString, TextRun,
     UnderlineStyle, StrikethroughStyle, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
@@ -169,8 +169,29 @@ impl Shaper<'_> {
         range.start..range.start + self.text[range].trim_end().len()
     }
 
-    fn truncate(&self, range: Range<usize>, max: f32, mode: u32) -> Line {
-        let whole = self.shape(range.clone());
+    fn follows_space(&self, index: usize) -> bool {
+        self.text[..index].chars().next_back().is_none_or(char::is_whitespace)
+    }
+
+    fn cut(&self, whole: &Line, range: Range<usize>) -> Option<Line> {
+        let inside = whole.range.start <= range.start && range.end <= whole.range.end;
+        let clean = |i: usize| i == whole.range.start || i == whole.range.end || self.follows_space(i);
+        (inside && clean(range.start) && clean(range.end)).then(|| whole.slice(range))
+    }
+
+    fn wrapped(&self, whole: Option<&Line>, range: Range<usize>) -> Line {
+        let trimmed = self.trimmed(range.clone());
+        if let Some(mut line) = whole.and_then(|whole| self.cut(whole, range.clone())) {
+            line.width = line.extent(trimmed.end);
+            return line;
+        }
+        let mut line = self.shape(range);
+        line.width = self.shape(trimmed).width;
+        line
+    }
+
+    fn truncate(&self, paragraph: Option<&Line>, range: Range<usize>, max: f32, mode: u32) -> Line {
+        let whole = paragraph.and_then(|line| self.cut(line, range.clone())).unwrap_or_else(|| self.shape(range.clone()));
         let straight = !right_to_left(&self.text[range.clone()]);
         let measure = |r: Range<usize>| {
             if straight { whole.x(r.end) - whole.x(r.start) } else { self.shape(r).width }
@@ -225,6 +246,7 @@ impl Shaper<'_> {
                 .map(|i| i + start)
                 .collect();
             let advances = if straight { vec![] } else { whole.advances() };
+            let source = straight.then_some(&whole);
             let mut from = start;
             loop {
                 let room = (max - if lines.is_empty() { indent } else { 0. }).max(0.);
@@ -252,17 +274,15 @@ impl Shaper<'_> {
                 let count = if straight || last { None } else { Some(fitting()) };
                 if count.map_or_else(|| fits(stop), |count| count == ends.len()) {
                     if last && stop < self.text.len() && mode != 3 {
-                        lines.push(self.truncate(from..self.text.len().min(stop + 1), room, 0));
+                        lines.push(self.truncate(source, from..self.text.len().min(stop + 1), room, 0));
                         truncated = true;
                     } else {
-                        let mut line = self.shape(from..stop);
-                        line.width = self.shape(self.trimmed(from..stop)).width;
-                        lines.push(line);
+                        lines.push(self.wrapped(source, from..stop));
                     }
                     break;
                 }
                 if last && mode != 3 {
-                    lines.push(self.truncate(from..stop, room, mode));
+                    lines.push(self.truncate(source, from..stop, room, mode));
                     truncated = true;
                     break 'paragraphs;
                 }
@@ -277,9 +297,7 @@ impl Shaper<'_> {
                     let fit = cuts.partition_point(|&c| fits(c)).saturating_sub(1);
                     cuts[fit.max(1).min(cuts.len() - 1)]
                 };
-                let mut line = self.shape(from..end);
-                line.width = self.shape(self.trimmed(from..end)).width;
-                lines.push(line);
+                lines.push(self.wrapped(source, from..end));
                 from = end;
                 if last || from >= stop {
                     truncated |= last;
@@ -302,6 +320,20 @@ fn reach(advances: &[(usize, f32)], index: usize) -> f32 {
 }
 
 impl Line {
+    fn slice(&self, range: Range<usize>) -> Line {
+        let mut segments = Vec::<Segment>::new();
+        let mut x = 0.;
+        for s in &self.segments {
+            let (start, end) = (s.start.max(range.start), (s.start + s.len).min(range.end));
+            if start < end {
+                let segment = s.slice(x, start - s.start..end - s.start);
+                x += segment.width;
+                segments.push(segment);
+            }
+        }
+        Line { range, width: x, segments }
+    }
+
     fn advances(&self) -> Vec<(usize, f32)> {
         let mut advances = vec![];
         for s in &self.segments {
@@ -338,6 +370,11 @@ impl Line {
         self.segments.last().map_or(0., |s| s.x + s.width)
     }
 
+    fn extent(&self, index: usize) -> f32 {
+        let attachment = self.segments.iter().find(|s| s.layout.is_none() && s.start < index && index < s.start + s.len);
+        attachment.map_or_else(|| self.x(index), |s| s.x + s.width)
+    }
+
     fn index(&self, x: f32) -> usize {
         for s in &self.segments {
             if x < s.x + s.width {
@@ -354,6 +391,39 @@ impl Line {
 }
 
 impl Segment {
+    fn slice(&self, x: f32, range: Range<usize>) -> Segment {
+        let (start, len) = (self.start + range.start, range.len());
+        let Some(whole) = &self.layout else {
+            return Segment { x, width: self.width, start, len, layout: None, styles: vec![] };
+        };
+        if len == self.len {
+            return Segment { x, width: self.width, start, len, layout: self.layout.clone(), styles: self.styles.clone() };
+        }
+        let left = whole.x_for_index(range.start);
+        let right = if range.end == self.len { whole.width } else { whole.x_for_index(range.end) };
+        let mut glyphs = 0;
+        let mut runs = Vec::new();
+        for run in &whole.runs {
+            let from = run.glyphs.partition_point(|g| g.index < range.start);
+            let to = run.glyphs.partition_point(|g| g.index < range.end);
+            if from < to {
+                glyphs += to - from;
+                let kept = run.glyphs[from..to].iter().map(|g| ShapedGlyph {
+                    index: g.index - range.start,
+                    position: point(g.position.x - left, g.position.y),
+                    ..g.clone()
+                });
+                runs.push(ShapedRun { font_id: run.font_id, glyphs: kept.collect() });
+            }
+        }
+        let first = self.styles.partition_point(|(end, _)| *end <= range.start);
+        let last = self.styles.partition_point(|(end, _)| *end < range.end);
+        let styles: Vec<_> = self.styles[first..=last].iter().map(|(end, style)| (*end.min(&range.end) - range.start, style.clone())).collect();
+        let layout = LineLayout { font_size: whole.font_size, width: right - left, ascent: whole.ascent, descent: whole.descent, runs, len };
+        let width = f32::from(layout.width) + styles[0].1.kern * glyphs as f32;
+        Segment { x, width, start, len, layout: Some(Arc::new(layout)), styles }
+    }
+
     fn offset(&self, index: usize) -> f32 {
         let Some(layout) = &self.layout else { return 0. };
         let kern = self.styles[0].1.kern;
@@ -656,5 +726,57 @@ mod tests {
             }
             assert_eq!(from, text.len());
         }
+    }
+
+    #[test]
+    fn wrapped_lines_match_lines_shaped_on_their_own() {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let cx = cx.add_empty_window();
+        let system = cx.update(|window, _| window.text_system().clone());
+        let words = ["AV", "Tо", "office", "👩‍👩‍👧", "Привет,", "e\u{301}te\u{301}", "well-known", "日本語", "a/b", "extraordinarily", "42%", "→", "fi"];
+        let text: Vec<_> = (0..90).map(|i| words[(i * 7 + i / 5) % words.len()]).collect();
+        let text = text.join(" ").replacen("42% ", "42%  \n", 2);
+        let style = |weight: f32, kern: f32, attachment: Option<f32>| {
+            let mut font = font(".SystemUIFont");
+            font.weight = FontWeight(weight);
+            Style { font, size: 13., color: rgba(255).into(), background: rgba(0).into(), underline: false, strike: false, kern, attachment }
+        };
+        let cuts: Vec<usize> = text.match_indices(' ').map(|(i, _)| i).step_by(17).collect();
+        let styles = [style(400., 0., None), style(700., 0., None), style(400., 0.5, None), style(400., 0., Some(20.))];
+        let mut start = 0;
+        let mut spans = vec![];
+        for (i, end) in cuts.into_iter().chain([text.len()]).filter(|end| *end > 0).enumerate() {
+            spans.push(Span { range: start..end, style: styles[i % styles.len()].clone() });
+            start = end;
+        }
+        let shaper = Shaper { system: &system, text: &text, spans: &spans };
+        let glyphs = |line: &Line| -> Vec<_> {
+            let glyphs = |s: &Segment| -> Vec<_> {
+                let runs = s.layout.iter().flat_map(|l| &l.runs);
+                runs.flat_map(|r| r.glyphs.iter().map(|g| (r.font_id, g.id, g.index + s.start, s.x + f32::from(g.position.x)))).collect()
+            };
+            line.segments.iter().flat_map(glyphs).collect()
+        };
+        let mut lines = 0;
+        for max in [30., 90., 140., 260., 700.] {
+            for line in shaper.block(max, usize::MAX, 0, 0.).lines {
+                let alone = shaper.shape(line.range.clone());
+                let width = shaper.shape(shaper.trimmed(line.range.clone())).width;
+                assert!((line.width - width).abs() < 0.01, "{} and {width} for {:?} at {max}", line.width, line.range);
+                assert_eq!(line.segments.len(), alone.segments.len());
+                for (a, b) in line.segments.iter().zip(&alone.segments) {
+                    assert_eq!((a.start, a.len, a.styles.len()), (b.start, b.len, b.styles.len()));
+                    assert!(a.styles.iter().zip(&b.styles).all(|(a, b)| a.0 == b.0 && a.1.font == b.1.font));
+                }
+                let (cut, alone) = (glyphs(&line), glyphs(&alone));
+                assert_eq!(cut.len(), alone.len(), "{:?} at {max}", line.range);
+                for (a, b) in cut.iter().zip(&alone) {
+                    assert_eq!((a.0, a.1, a.2), (b.0, b.1, b.2), "{:?} at {max}", line.range);
+                    assert!((a.3 - b.3).abs() < 0.01, "{} and {} in {:?} at {max}", a.3, b.3, line.range);
+                }
+                lines += 1;
+            }
+        }
+        assert!(lines > 100);
     }
 }
