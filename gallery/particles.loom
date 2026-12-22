@@ -1,0 +1,5 @@
+VStack(spacing: 16) {
+    Particles(birthRate: 20, lifetime: 1.5, velocity: 10, velocityRange: 3, direction: 0, emissionRange: 360, image: "theme:star_reaction_particle:white", scale: 0.2, scaleRange: 0.16, shape: "circle", mode: "surface", width: 0.7, height: 0.7, colors: ["#ffbe2700", "#ffbe27", "#ffbe27", "#ffbe2700"], times: [0, 0.33, 0.67, 1]).frame(width: 300, height: 80)
+    Particles(birthRate: 90, lifetime: 0.9, lifetimeRange: 0.3, velocity: 70, velocityRange: 30, emissionRange: 360, scale: 0.6, scaleRange: 0.3, scaleSpeed: -0.4, alphaSpeed: -1, color: "#ffbe27", size: 5, shape: "circle", mode: "outline", width: 0.6, height: 0.6).frame(width: 300, height: 80)
+    Particles(cells: [["birthRate": 8, "velocity": 0, "yAcceleration": 40, "color": "#ff3b30"], ["birthRate": 4, "velocity": 20, "spin": 180, "color": "#34c759", "colorRange": 0.2]], shape: "line", y: 0).frame(width: 300, height: 80)
+}.padding(12).fillWidth().background(.card)
