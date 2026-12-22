@@ -1,0 +1,8 @@
+state color = "#3478f6"
+state dark = "#5a1f1f"
+state grey = "#808080"
+VStack(spacing: 12) {
+    ColorPicker(color: $color).fillWidth().frame(height: 122)
+    ColorPicker(color: $dark).fillWidth().frame(height: 122).cornerRadius(12)
+    ColorPicker(color: $grey).fillWidth().frame(height: 122).disabled(true)
+}.padding(12).fillWidth().background(.card)
