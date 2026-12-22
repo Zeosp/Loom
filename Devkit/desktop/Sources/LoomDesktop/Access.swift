@@ -83,6 +83,7 @@ struct Access {
     let screen: Screen
     let type: Typesetter
     let field: Field?
+    let keyed: Element?
     let texts: FieldTexts
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
@@ -109,7 +110,7 @@ struct Access {
             var node = describe(e, role)
             node.frame = place(e).bounds(CGRect(origin: .zero, size: e.frame.size))
             node.selected = s.accessibilitySelected
-            node.focused = field?.element === e
+            node.focused = field?.element === e || keyed === e
             node.allowed.formUnion(allowed(e))
             if s.onAccessibilityAction != nil, !s.disabled { node.names = Self.names(e) }
             if e.kind == .text { node.link = single(e) }
@@ -130,6 +131,7 @@ struct Access {
         let s = e.style
         var allowed: Allowed = [.reveal]
         if s.onMenu != nil { allowed.insert(.menu) }
+        if e.kind == .keyEntry { return s.disabled ? allowed : allowed.union([.focus, .edit]) }
         if Field.takes(e), !s.disabled { return allowed.union(Field.secret(e) ? .focus : [.focus, .edit]) }
         if s.onAccessibilityPress != nil ? !s.disabled : Screen.interactive(e) && e.kind != .slider { allowed.insert(.press) }
         let slides = e.kind == .stepSlider || (e.kind == .slider && (s.binding != nil || s.onChange != nil))
@@ -154,6 +156,7 @@ struct Access {
         case .textField: return Field.secret(e) ? .secret : Field.multiline(e) ? .area : .field
         case .searchField: return .search
         case .tokenField, .codeField: return Field.secret(e) ? .secret : .field
+        case .keyEntry: return .field
         default: return s.onTap != nil || s.onAccessibilityPress != nil ? .button : s.onAccessibilityAdjust != nil ? .slider : nil
         }
     }
@@ -196,6 +199,8 @@ struct Access {
         case .textField, .searchField, .tokenField, .codeField:
             if node.label.isEmpty { node.label = s.placeholder }
             if !Field.secret(e) { node.value = field?.element === e ? field?.edit.text ?? "" : texts.text(e) }
+        case .keyEntry:
+            if node.value.isEmpty { node.value = s.text }
         default:
             gather(e, &node)
         }

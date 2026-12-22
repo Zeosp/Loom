@@ -92,8 +92,7 @@ final class KeyEntryLayer: LoomLayer, LoomKeyFieldLayer {
     let responder = LoomKeyEntryResponder()
     private(set) lazy var accessibilityEntry = LoomKeyEntryAccessibility(entry: self)
 
-    private(set) var text = ""
-    private(set) var selection = 0..<0
+    private(set) var value = LoomKeyEntryValue(text: "", selection: 0..<0)
     private(set) var label = ""
     private(set) var spoken = ""
     private(set) var locked = false
@@ -109,18 +108,13 @@ final class KeyEntryLayer: LoomLayer, LoomKeyFieldLayer {
 
     var acceptsFocus: Bool { true }
     var isFocused: Bool { view?.window?.firstResponder === responder }
-
-    static func selection(_ value: Value) -> Range<Int> {
-        guard case let .list(items) = value, let first = items.first?.asInt else { return 0..<0 }
-        let last = items.count > 1 ? items[1].asInt ?? first : first
-        return min(first, last)..<max(first, last)
-    }
+    var text: String { value.text }
+    var selection: Range<Int> { value.selection }
 
     func reset() {
         if isFocused { view?.window?.makeFirstResponder(nil) }
         if view?.keyEntryTracking === self { view?.keyEntryTracking = nil }
-        text = ""
-        selection = 0..<0
+        value = LoomKeyEntryValue(text: "", selection: 0..<0)
         label = ""
         spoken = ""
         locked = false
@@ -128,16 +122,14 @@ final class KeyEntryLayer: LoomLayer, LoomKeyFieldLayer {
 
     override func configure(_ e: Element, theme: LoomTheme) {
         let style = e.style
-        configure(text: style.text, selection: KeyEntryLayer.selection(style.markers), label: style.accessibilityLabel, spoken: style.accessibilityValue.asString ?? "", locked: style.disabled)
+        configure(text: style.text, selection: LoomKeyEntryValue.selection(style.markers), label: style.accessibilityLabel, spoken: style.accessibilityValue.asString ?? "", locked: style.disabled)
     }
 
     func configure(text: String, selection: Range<Int>, label: String, spoken: String, locked: Bool) {
-        let count = text.count
-        let clamped = min(max(0, selection.lowerBound), count)..<min(max(0, selection.upperBound), count)
-        let textChanged = text != self.text
-        let selectionChanged = clamped != self.selection
-        self.text = text
-        self.selection = clamped
+        let next = LoomKeyEntryValue(text: text, selection: selection)
+        let textChanged = next.text != value.text
+        let selectionChanged = next.selection != value.selection
+        value = next
         self.label = label
         self.spoken = spoken
         self.locked = locked
@@ -280,11 +272,7 @@ final class KeyEntryLayer: LoomLayer, LoomKeyFieldLayer {
         command("selectAll", shift: false)
     }
 
-    var selectedText: String {
-        let characters = Array(text)
-        guard selection.lowerBound < selection.upperBound, selection.upperBound <= characters.count else { return "" }
-        return String(characters[selection])
-    }
+    var selectedText: String { value.selected }
 
     func copySelection() {
         let selected = selectedText

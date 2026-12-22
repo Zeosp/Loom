@@ -110,7 +110,7 @@ public func scroll(_ x: Float, _ y: Float, _ dy: Float) {
 @_cdecl("loom_android_back")
 public func back(_ release: Bool) -> Bool {
     guard let current = screen else { return false }
-    if current.editing {
+    if current.takesEscape {
         if release { current.key("escape", modifiers: 0) }
         return true
     }
