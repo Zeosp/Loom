@@ -1,0 +1,69 @@
+name: Slice check
+on:
+  push:
+    branches: [slice-check-3]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - uses: ./.github/actions/setup-ffmpeg
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - name: Rust tests
+        working-directory: Devkit/gpui
+        run: cargo test --release --locked --lib --features capture -- --test-threads=1 desktop::text
+      - name: Build new
+        run: |
+          (cd Devkit/desktop && ./package.sh) && mkdir -p out && cp -R Devkit/desktop/dist/LoomDesktop new
+      - name: Build old
+        if: '!cancelled()'
+        run: |
+          git show HEAD~2:Devkit/gpui/src/desktop/text.rs > Devkit/gpui/src/desktop/text.rs
+          git diff --stat
+          (cd Devkit/desktop && ./package.sh) && cp -R Devkit/desktop/dist/LoomDesktop old
+      - name: Compare
+        if: '!cancelled()'
+        run: |
+          set +e +o pipefail
+          wrap=(); [ "$RUNNER_OS" = Linux ] && wrap=(xvfb-run -a -s '-screen 0 1600x1200x24')
+          for scene in search-typing chat-fling-live chat-history-prepend chat-rich-text chat-stream-burst push-while-streaming window-resize sidebar-drag-reflow everything-window chatlist-live chat-glass-chrome nested-cards; do
+            for run in 1 2 3 4; do
+              order="old new"; [ $((run % 2)) = 0 ] && order="new old"
+              for side in $order; do timeout 300 "${wrap[@]}" $side/LoomDesktop --bench $scene --json out/$scene.$side.$run.json 2>>out/errors.txt; done
+            done
+          done
+          for side in old new; do
+            mkdir -p out/shots/$side
+            for screen in $(cd new && find demo fixtures -name '*.loom'); do timeout 60 $side/LoomDesktop $side/$screen --shot out/shots/$side/$(echo $screen | tr / _).png 2>/dev/null; done
+          done
+          (cd out/shots/old && for f in *.png; do cmp -s $f ../new/$f && echo "same $f" || echo "DIFF $f"; done) | tee out/shots.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-${{ matrix.os }}
+          path: out
