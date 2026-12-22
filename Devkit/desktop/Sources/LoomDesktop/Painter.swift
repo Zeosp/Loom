@@ -12,6 +12,7 @@ final class Painter {
     var field: Field?
     var selection: TextSelection?
     let texts = FieldTexts()
+    let pickers = ColorPickers()
     var art: ((String, Canvas, CGRect) -> Bool)?
     var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
@@ -259,7 +260,8 @@ final class Painter {
         case .storyRing: stories(e, c, bounds)
         case .textField, .searchField, .tokenField: input(e, c, bounds)
         case .codeField: code(e, c)
-        case .chart, .chartPreview, .chartLegend, .colorPicker, .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .colorPicker: colorPicker(e, c, bounds, radii)
+        case .chart, .chartPreview, .chartLegend, .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }

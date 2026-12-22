@@ -285,7 +285,7 @@ final class Screen: LoomRuntimeDelegate {
         if s.disabled && s.onTap == nil { return false }
         switch e.kind {
         case .toggle, .slider: return s.binding != nil || s.onTap != nil || s.onChange != nil
-        case .stepSlider, .segments, .button: return !s.disabled
+        case .stepSlider, .segments, .button, .colorPicker: return !s.disabled
         default: return s.onTap != nil || s.onLongPress != nil || s.onDoubleTap != nil || s.onPress != nil
         }
     }
@@ -498,7 +498,7 @@ final class Screen: LoomRuntimeDelegate {
             return
         }
         painter.pressed = e
-        if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle].contains(e.kind) { gesture = nil }
+        if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .colorPicker].contains(e.kind) { gesture = nil }
         if Field.takes(e) {
             focus(e, notify: false)
             if let field = painter.field {
@@ -523,6 +523,11 @@ final class Screen: LoomRuntimeDelegate {
         if e.kind == .slider || e.kind == .stepSlider {
             drag = e
             slide(e, p)
+            return
+        }
+        if e.kind == .colorPicker {
+            drag = e
+            if let hex = painter.pickers.state(e).press(at: local, in: e.frame.size) { change(e, .string(hex)) }
             return
         }
         if e.style.onPress != nil {
@@ -552,6 +557,7 @@ final class Screen: LoomRuntimeDelegate {
         cancelLongPress()
         selecting = false
         selectingText = false
+        if let e = drag, e.kind == .colorPicker { finishColor(e) }
         drag = nil
         loom_host_redraw()
         guard button == 0 else { return }
@@ -563,7 +569,7 @@ final class Screen: LoomRuntimeDelegate {
            let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
             return open(e, target)
         }
-        guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider else { return }
+        guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider, e.kind != .colorPicker else { return }
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }
         if clicks == 2, let action = e.style.onDoubleTap {
             runtime.perform(action: action, on: e, arguments: [.double(Double(local.x)), .double(Double(local.y))], directInput: true)
@@ -671,9 +677,22 @@ final class Screen: LoomRuntimeDelegate {
         dragFiles(to: nil)
     }
 
+    private func finishColor(_ e: Element) {
+        let state = painter.pickers.state(e)
+        if e.style.disabled {
+            state.cancel()
+        } else if let hex = state.release() {
+            change(e, .string(hex))
+        }
+    }
+
     private func slide(_ e: Element, _ p: CGPoint) {
         guard !e.style.disabled else { return }
         guard let local = window(e).inverse?.apply(p) else { return }
+        if e.kind == .colorPicker {
+            if let hex = painter.pickers.state(e).drag(to: local, in: e.frame.size) { change(e, .string(hex)) }
+            return
+        }
         let s = e.style
         let raw = s.vertical ? 1 - Double(local.y / max(1, e.frame.height)) : Double((local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16))
         let f = max(0, min(1, raw))
