@@ -1,0 +1,8 @@
+VStack(spacing: 12) {
+    HStack(spacing: 12) {
+        VoiceBlob(level: 0.8, max: 1, animated: true).color(.green).frame(width: 120, height: 120)
+        VoiceBlob(level: 0, max: 1, animated: true).frame(width: 120, height: 120)
+        VoiceBlob(level: 0.8, max: 1, animated: false).frame(width: 120, height: 120)
+    }
+    VoiceBlob(level: 1, max: 1, animated: true, blobs: [[0.45, 0.55], [0.7, 0.8], [0.8, 0.9]]).frame(width: 200, height: 200)
+}.padding(12).fillWidth().background(.card)
