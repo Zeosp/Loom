@@ -1,0 +1,66 @@
+name: chart-check
+on:
+  push:
+    branches: [chart-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ffmpeg
+      - if: runner.os == 'macOS'
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - name: Package
+        working-directory: Devkit/desktop
+        run: ./package.sh
+      - name: Shots
+        if: '!cancelled()'
+        run: |
+          mkdir -p shots
+          app=Devkit/desktop/dist/LoomDesktop/LoomDesktop
+          for f in gallery/*.loom; do
+            n=$(basename $f .loom)
+            for theme in Day Night; do $app $f --size 420x420 --theme $theme --shot shots/$n.$theme.png || echo "FAILED $n $theme"; done
+            $app $f --size 420x420 --hover 260,150 --shot shots/$n.hover.png || echo "FAILED $n hover"
+          done
+          $app gallery/percent.loom --size 420x420 --click 260,150 --shot shots/percent.pie.png
+          $app gallery/line.loom --size 420x420 --click 60,345 --shot shots/line.toggled.png
+          ls -l shots | wc -l
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots
+      - name: Tests
+        if: '!cancelled()'
+        working-directory: Devkit/desktop
+        run: |
+          set -o pipefail
+          export PATH="$PWD/../gpui/target/release:$PATH"
+          swift test --filter LoomDesktopTests 2>&1 | grep -E 'error|failed|Executed'
