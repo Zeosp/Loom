@@ -579,8 +579,10 @@ extension VM {
             if #available(macOS 10.15, *) {
                 return string(LoomFormatters.formatFileSize(value, locale: locale))
             }
-            #endif
             return string(ByteCountFormatter.string(fromByteCount: input.asInt.map(Int64.init) ?? Int64.max, countStyle: .file))
+            #else
+            return LoomFormatters.formatFileSize(value, locale: locale).map(string) ?? .null
+            #endif
         case .formatDuration:
             if option.asString == "full" {
                 guard value >= 0, value <= 253_402_300_799 else { return .null }
@@ -704,9 +706,24 @@ enum LoomFormatters {
     @available(macOS 10.15, *)
     private enum Modern {
         static let units: [UnitInformationStorage] = [.bytes, .kilobytes, .megabytes, .gigabytes, .terabytes, .petabytes]
-        static let powers: [Double] = [1, 1_000, 1_000_000, 1_000_000_000, 1_000_000_000_000, 1_000_000_000_000_000]
         static var relativeCache = BoundedCache<LocaleZoneKey, RelativeDateTimeFormatter>()
         static var fileSizeCache = BoundedCache<Locale, MeasurementFormatter>()
+    }
+    #endif
+
+    private static let fileSizePowers: [Double] = [1, 1_000, 1_000_000, 1_000_000_000, 1_000_000_000_000, 1_000_000_000_000_000]
+
+    private static func fileSizeExponent(_ value: Double) -> Int {
+        let largest = fileSizePowers.count - 1
+        let exponent = value >= 1 ? Int(min(Double(largest), log10(value) / 3)) : 0
+        return exponent < largest && (value / fileSizePowers[exponent] * 10).rounded(.toNearestOrEven) >= 10_000 ? exponent + 1 : exponent
+    }
+
+    #if !canImport(Darwin)
+    static func formatFileSize(_ value: Double, locale: Locale) -> String? {
+        let exponent = fileSizeExponent(value)
+        let number = NSNumber(value: value / fileSizePowers[exponent])
+        return formatNumber(number, locale: locale, currencyCode: nil, maxFractionDigits: 1).map { "\($0) \(["byte", "kB", "MB", "GB", "TB", "PB"][exponent])" }
     }
     #endif
 
@@ -795,10 +812,8 @@ enum LoomFormatters {
 
     @available(macOS 10.15, *)
     static func formatFileSize(_ value: Double, locale: Locale) -> String {
-        let largest = Modern.units.count - 1
-        var exponent = value >= 1 ? min(largest, Int(log10(value) / 3)) : 0
-        if exponent < largest, (value / Modern.powers[exponent] * 10).rounded(.toNearestOrEven) >= 10_000 { exponent += 1 }
-        let measurement = Measurement(value: value / Modern.powers[exponent], unit: Modern.units[exponent])
+        let exponent = fileSizeExponent(value)
+        let measurement = Measurement(value: value / fileSizePowers[exponent], unit: Modern.units[exponent])
         lock.lock()
         defer { lock.unlock() }
         let formatter = Modern.fileSizeCache.value(for: locale) {

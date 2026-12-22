@@ -231,7 +231,6 @@ final class StandardLibraryTests: XCTestCase {
         }
     }
 
-    #if canImport(Darwin)
     func testFileSizesThatRoundUpToAThousandUseTheNextUnit() throws {
         guard #available(macOS 10.15, *) else { return }
         let en = FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)
@@ -240,7 +239,14 @@ final class StandardLibraryTests: XCTestCase {
             XCTAssertEqual(text, .string(expected), size)
         }
     }
-    #endif
+
+    func testFileSizesUseTheLocaleOnEveryPlatform() throws {
+        guard #available(macOS 10.15, *) else { return }
+        for (locale, size, expected) in [("en_US", "0", "0 byte"), ("en_US", "512", "512 byte"), ("en_US", "1500", "1.5 kB"), ("en_US", "2500000", "2.5 MB"), ("de_DE", "2500000", "2,5 MB")] {
+            let text = try eval("formatFileSize(\(size))", env: FixedEnvironment(locale: locale, timeZoneSeconds: 0))
+            XCTAssertEqual(text.asString?.replacingOccurrences(of: "\u{a0}", with: " "), expected, "\(locale) \(size)")
+        }
+    }
 
     func testFormatFileSizeAndFormatDuration() throws {
         let en = FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)
