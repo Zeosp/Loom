@@ -1,0 +1,16 @@
+name: Slice debug
+on:
+  push:
+    branches: [slice-debug]
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ffmpeg
+      - shell: bash
+        working-directory: Devkit/gpui
+        run: cargo test --locked --lib --features capture -- --test-threads=1 wrapped_lines || true

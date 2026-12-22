@@ -762,21 +762,16 @@ mod tests {
             for line in shaper.block(max, usize::MAX, 0, 0.).lines {
                 let alone = shaper.shape(line.range.clone());
                 let width = shaper.shape(shaper.trimmed(line.range.clone())).width;
-                assert!((line.width - width).abs() < 0.01, "{} and {width} for {:?} at {max}", line.width, line.range);
-                assert_eq!(line.segments.len(), alone.segments.len());
-                for (a, b) in line.segments.iter().zip(&alone.segments) {
-                    assert_eq!((a.start, a.len, a.styles.len()), (b.start, b.len, b.styles.len()));
-                    assert!(a.styles.iter().zip(&b.styles).all(|(a, b)| a.0 == b.0 && a.1.font == b.1.font));
-                }
-                let (cut, alone) = (glyphs(&line), glyphs(&alone));
-                assert_eq!(cut.len(), alone.len(), "{:?} at {max}", line.range);
-                for (a, b) in cut.iter().zip(&alone) {
-                    assert_eq!((a.0, a.1, a.2), (b.0, b.1, b.2), "{:?} at {max}", line.range);
-                    assert!((a.3 - b.3).abs() < 0.01, "{} and {} in {:?} at {max}", a.3, b.3, line.range);
+                let (cut, whole) = (glyphs(&line), glyphs(&alone));
+                let same = (line.width - width).abs() < 0.01 && cut.len() == whole.len()
+                    && cut.iter().zip(&whole).all(|(a, b)| (a.0, a.1, a.2) == (b.0, b.1, b.2) && (a.3 - b.3).abs() < 0.01);
+                if !same {
+                    println!("MISMATCH at {max} {:?} {:?} width {} alone {width}\n  cut {cut:?}\n  own {whole:?}", line.range, &text[line.range.clone()], line.width);
                 }
                 lines += 1;
             }
         }
         assert!(lines > 100);
+        panic!("done {lines}");
     }
 }
