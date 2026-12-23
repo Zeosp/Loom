@@ -48,6 +48,13 @@ extension CTLine: LoomLineGeometry, LoomFlowLine {
 
     package var glyphCount: Int { CTLineGetGlyphCount(self) }
 
+    package var glyphBounds: CGRect { CTLineGetBoundsWithOptions(self, .useGlyphPathBounds) }
+
+    package func draw(in context: CGContext, at origin: CGPoint) {
+        context.textPosition = origin
+        CTLineDraw(self, context)
+    }
+
     package var directionRuns: [LoomLineRun] {
         runs.map { run in
             let range = CTRunGetStringRange(run)

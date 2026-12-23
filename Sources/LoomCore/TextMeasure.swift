@@ -378,7 +378,7 @@ public enum LoomTextMeasure {
             guard let scale = scale.asDouble, scale > 0, scale <= 16, let outline = outline(text, font: font(key), scale: CGFloat(scale)) else { return .null }
             rect = outline.rect
         } else {
-            let bounds = CTLineGetBoundsWithOptions(LoomTypesetter.line(text, font: font(key), kern: key.kern), .useGlyphPathBounds)
+            let bounds = LoomTypesetter.line(text, font: font(key), kern: key.kern).glyphBounds
             rect = CGRect(x: bounds.minX, y: -bounds.maxY, width: bounds.width, height: bounds.height)
         }
         guard !rect.isNull, !rect.isInfinite, rect.width > 0, rect.height > 0 else { return .null }
