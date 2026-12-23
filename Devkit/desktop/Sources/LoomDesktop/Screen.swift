@@ -583,14 +583,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let held = swipes.open?.element.flatMap { e in swipePoint(e, p).map { CGRect(origin: .zero, size: e.frame.size).contains($0) && RowSwipes.claims(e, at: $0.x) } == true ? e : nil }
         let strip = hit(p) { $0.kind == .hscroll && !$0.isPager && $0.contentSize.width > $0.frame.width + 1 }?.element
         let row = held ?? hit(runtime.root, p) { e, local in
-            RowSwipes.claims(e, at: local.x) && (strip == nil || SwipeOption.fields(e).map(SwipeOption.drags) == false)
+            RowSwipes.claims(e, at: local.x) && (strip == nil || LoomSwipeSpec.active(e)?.isDrag == false)
         }?.element
         if let row, !isBusy(row), swipes.begin(row, by: CGFloat(dx)) {
             tooltips.dismiss()
         } else if let view = hit(p, { $0.style.onSwipe != nil })?.element {
             swipes.beginView(view, by: CGFloat(dx))
         } else {
-            let edged = swipes.open?.element.flatMap { e in SwipeOption.fields(e)?["edge"] == nil ? nil : e }
+            let edged = swipes.open?.element.flatMap { e in LoomSwipeSpec.active(e)?.hasEdge == true ? e : nil }
             guard strip == nil, let owner = row ?? edged, sequence(first: owner, next: \.parent).contains(where: \.isPager) else { return false }
         }
         cancelGlass()

@@ -140,7 +140,7 @@ struct Access {
 
     static func swipes(_ e: Element) -> [SwipeOption] {
         let named = names(e)
-        return SwipeOption.all(e).filter { !$0.title.isEmpty && !named.contains($0.title) }
+        return LoomSwipeOptionLists.all(e).filter { !$0.title.isEmpty && !named.contains($0.title) }
     }
 
     private func allowed(_ e: Element) -> Allowed {
