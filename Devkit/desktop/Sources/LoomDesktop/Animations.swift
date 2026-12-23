@@ -120,8 +120,8 @@ struct Track<Value: Blended> {
         return start.value.blended(target, start.curve.progress(at: time - start.time))
     }
 
-    mutating func aim(_ value: Value, _ curve: LoomCurve?, at time: Double) -> Value {
-        if let start, time - start.time >= start.curve.delay + start.curve.duration { self.start = nil }
+    mutating func aim(_ value: Value, _ curve: LoomCurve?, at time: Double, tail: Double = 0) -> Value {
+        if let start, time - start.time >= start.curve.delay + start.curve.duration + tail { self.start = nil }
         if value != target { start = curve.map { (value: self.value(at: time), time: time, curve: $0) } }
         target = value
         return self.value(at: time)
@@ -396,6 +396,23 @@ final class Animations {
             blur = Track(Look.blur(e))
         }
 
+        func look(_ model: Shown, at time: Double) -> Shown {
+            var out = model
+            if size.running || center.running {
+                let size = size.value(at: time), middle = center.value(at: time)
+                out.frame = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
+            }
+            out.padding = padding.value(at: time)
+            out.opacity = max(0, min(1, opacity.value(at: time)))
+            out.turn = turn.value(at: time)
+            out.radii = radii.value(at: time)
+            out.fill = fill.value(at: time)
+            out.border = max(0, border.value(at: time))
+            out.edge = edge.value(at: time)
+            if blur.running { out.blur = max(0, blur.value(at: time)) }
+            return out
+        }
+
         var running: Bool {
             center.running || size.running || padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running
         }
@@ -433,12 +450,14 @@ final class Animations {
     private var tracking = false
     private var size = CGSize.zero
     var carried = false
+    private(set) var lag = 0.0
+    private var tail = 0.0
     weak var reordered: Element?
 
     init(_ document: Document) {
         let covered = Self.nodes(of: document, with: [.animation, .colorAnimation, .keyframes])
         nodes = covered.isEmpty ? [] : document.nodes.indices.map { covered.contains(Int32($0)) }
-        timed = covered.isEmpty ? [] : Self.nodes(of: document, with: [.speed, .timeOffset, .beginTime])
+        timed = covered.isEmpty && Self.nodes(of: document, with: [.alongPath]).isEmpty ? [] : Self.nodes(of: document, with: [.speed, .timeOffset, .beginTime])
     }
 
     private static func nodes(of document: Document, with keys: Set<PropKey>) -> Set<Int32> {
@@ -465,6 +484,15 @@ final class Animations {
         return sequence(first: e, next: { $0.layoutParent }).contains { timed.contains($0.node) && ViewClock.stands($0.style) }
     }
 
+    func clock(_ e: Element, at time: Double) -> Double { local(e, time - lag) }
+
+    func repeating(_ delay: Double, through last: Double, _ body: () -> Void) {
+        let outer = (lag, tail)
+        (lag, tail) = (lag + delay, tail + max(0, last))
+        body()
+        (lag, tail) = outer
+    }
+
     private func local(_ e: Element, _ time: Double) -> Double {
         guard !timed.isEmpty else { return time }
         let outer = e.layoutParent.map { local($0, time) } ?? time
@@ -473,7 +501,7 @@ final class Animations {
     }
 
     func begin(at time: Double, size: CGSize, tracking: Bool) {
-        guard !nodes.isEmpty else { return }
+        guard !nodes.isEmpty || !timed.isEmpty else { return }
         if painted < motions.count { motions = motions.filter { $0.value.paint == paint } }
         if !timings.isEmpty { timings = timings.filter { $0.value.paint == paint } }
         painted = 0
@@ -507,19 +535,19 @@ final class Animations {
     }
 
     func rests(_ e: Element, _ rest: Rest) -> Bool {
-        guard let motion = motion(of: e), motion.rest == rest else { return false }
+        guard tail == 0, let motion = motion(of: e), motion.rest == rest else { return false }
         keep(motion)
         return true
     }
 
     func settle(_ e: Element, _ rest: Rest) {
-        guard timed.isEmpty, let motion = motions[ObjectIdentifier(e)] else { return }
+        guard timed.isEmpty, tail == 0, let motion = motions[ObjectIdentifier(e)] else { return }
         let played = motion.frames.map { $0.clock.progress(at: time) == nil } ?? (e.style.keyframes == nil)
         motion.rest = played && !motion.running && motion.settling == nil ? rest : nil
     }
 
     func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool) -> (look: Shown, running: Bool) {
-        let id = ObjectIdentifier(e), s = e.style, now = self.time, time = local(e, now)
+        let id = ObjectIdentifier(e), s = e.style, now = self.time, time = clock(e, at: now)
         func present(_ motion: Motion, _ model: Shown) -> (Shown, Bool) {
             guard !reduced else {
                 (motion.frames, motion.settling) = (nil, nil)
@@ -546,6 +574,8 @@ final class Animations {
             return present(made, look)
         }
         keep(motion)
+        guard lag == 0 else { return present(motion, motion.look(look, at: time)) }
+        let tail = tail == 0 ? 0 : max(0, time - local(e, now - tail))
         let lands = still || tracking
         let curve = lands || s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
         let recolor = lands ? nil : s.colorCurve ?? curve
@@ -555,18 +585,18 @@ final class Animations {
         let state = look.fill.state || motion.fill.target.state
         let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
         var out = look
-        let size = motion.size.aim(look.frame.size, curve, at: time), middle = motion.center.aim(center, curve, at: time)
+        let size = motion.size.aim(look.frame.size, curve, at: time, tail: tail), middle = motion.center.aim(center, curve, at: time, tail: tail)
         if motion.size.running || motion.center.running {
             out.frame = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
         }
-        out.padding = motion.padding.aim(look.padding, curve, at: time)
-        out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, curve, at: time)))
-        out.turn = motion.turn.aim(look.turn, curve, at: time)
-        out.radii = motion.radii.aim(look.radii, curve, at: time)
-        out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time)
-        out.border = max(0, motion.border.aim(look.border, curve, at: time))
-        out.edge = motion.edge.aim(look.edge, recolor, at: time)
-        let blur = motion.blur.aim(Look.blur(e), curve, at: time)
+        out.padding = motion.padding.aim(look.padding, curve, at: time, tail: tail)
+        out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, curve, at: time, tail: tail)))
+        out.turn = motion.turn.aim(look.turn, curve, at: time, tail: tail)
+        out.radii = motion.radii.aim(look.radii, curve, at: time, tail: tail)
+        out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time, tail: tail)
+        out.border = max(0, motion.border.aim(look.border, curve, at: time, tail: tail))
+        out.edge = motion.edge.aim(look.edge, recolor, at: time, tail: tail)
+        let blur = motion.blur.aim(Look.blur(e), curve, at: time, tail: tail)
         if motion.blur.running { out.blur = max(0, blur) }
         return present(motion, out)
     }
